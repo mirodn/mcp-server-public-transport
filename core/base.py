@@ -8,10 +8,11 @@ import copy
 import json
 import logging
 import atexit
+import re
 import time
 from collections import OrderedDict
 from typing import Dict, Any, Optional, Tuple
-from urllib.parse import urlencode
+from urllib.parse import quote, quote_plus, urlencode
 
 from mcp.types import ToolAnnotations
 
@@ -22,6 +23,25 @@ class TransportAPIError(Exception):
     """Custom exception for transport API errors"""
 
     pass
+
+
+# Query parameters that carry credentials and must never reach logs or clients
+_SECRET_PARAMS = ("app_id", "app_key")
+_SECRET_QUERY_RE = re.compile(rf"\b({'|'.join(_SECRET_PARAMS)})=[^&\s'\"<>]*")
+
+
+def _redact(text: str, params: Optional[Dict[str, Any]] = None) -> str:
+    """
+    Mask credentials in error text. aiohttp puts the full request URL into some
+    exceptions (e.g. TooManyRedirects), and an upstream may echo it in its body.
+    """
+    text = _SECRET_QUERY_RE.sub(r"\1=***", text)
+    for name in _SECRET_PARAMS:
+        value = str((params or {}).get(name) or "")
+        if value:
+            for variant in {value, quote(value, safe=""), quote_plus(value)}:
+                text = text.replace(variant, "***")
+    return text
 
 
 # All tools only read public transport data from external APIs
@@ -166,7 +186,7 @@ async def _request_json(
                 method, url, json=json_body, headers=request_headers, timeout=client_timeout
             ) as response:
                 if response.status != 200:
-                    error_text = await response.text()
+                    error_text = _redact(await response.text(), params)
                     if _is_retryable(response.status) and attempt < tries:
                         logger.warning("HTTP %s, retrying", response.status)
                         await _backoff(attempt)
@@ -178,8 +198,9 @@ async def _request_json(
                     data = await response.json(content_type=None)
                     logger.debug("Successfully fetched data from API endpoint")
                 except Exception as e:
-                    logger.error(f"Failed to parse JSON response: {e}")
-                    raise TransportAPIError(f"Invalid JSON response: {e}")
+                    message = _redact(str(e), params)
+                    logger.error(f"Failed to parse JSON response: {message}")
+                    raise TransportAPIError(f"Invalid JSON response: {message}") from None
 
                 if cache_ttl > 0:
                     _cache_set(cache_key, data, cache_ttl)
@@ -192,16 +213,19 @@ async def _request_json(
                 await _backoff(attempt)
                 continue
             logger.error("Request timeout while fetching data from API")
-            raise TransportAPIError(f"Request timeout after {timeout} seconds")
+            raise TransportAPIError(f"Request timeout after {timeout} seconds") from None
         except aiohttp.ClientError as e:
             if attempt < tries:
                 await _backoff(attempt)
                 continue
-            logger.error(f"Client error during API request: {e}")
-            raise TransportAPIError(f"Network error: {e}")
+            message = _redact(str(e), params)
+            logger.error(f"Client error during API request: {message}")
+            # "from None": the original exception would show the URL in tracebacks
+            raise TransportAPIError(f"Network error: {message}") from None
         except Exception as e:
-            logger.error(f"Unexpected error during fetch: {e}")
-            raise TransportAPIError(f"Unexpected error: {e}")
+            message = _redact(str(e), params)
+            logger.error(f"Unexpected error during fetch: {message}")
+            raise TransportAPIError(f"Unexpected error: {message}") from None
 
     raise TransportAPIError("Exhausted retries without response")
 

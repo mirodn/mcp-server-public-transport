@@ -1,4 +1,8 @@
+import logging
+
+import aiohttp
 import pytest
+from aiohttp import web
 
 from core import base
 from core.base import TransportAPIError, clear_cache, fetch_json, post_json
@@ -137,3 +141,68 @@ class TestCache:
             await fetch_json("https://example.test/x", cache_ttl=60)
         assert await fetch_json("https://example.test/x", cache_ttl=60) == {"ok": True}
         assert len(s.requests) == 2
+
+
+class TestCredentialRedaction:
+    PARAMS = {"app_id": "dummy-id", "app_key": "dummy/secret+key", "live": "true"}
+
+    @staticmethod
+    def assert_clean(text):
+        for secret in ("dummy-id", "dummy/secret+key", "dummy%2Fsecret%2Bkey", "dummy/secret%2Bkey"):
+            assert secret not in text
+
+    @pytest.mark.unit
+    async def test_redirect_loop_hides_credentials(self, monkeypatch, caplog):
+        """Real aiohttp error: TooManyRedirects contains the full request URL."""
+
+        async def redirect(request):
+            raise web.HTTPFound(str(request.rel_url))
+
+        app = web.Application()
+        app.router.add_get("/x", redirect)
+        runner = web.AppRunner(app, access_log=None)  # the server side would log the URL
+        await runner.setup()
+        site = web.TCPSite(runner, "127.0.0.1", 0)
+        await site.start()
+        port = runner.addresses[0][1]
+        try:
+            async with aiohttp.ClientSession() as client:
+
+                async def get_session():
+                    return client
+
+                monkeypatch.setattr(base, "get_session", get_session)
+                with caplog.at_level(logging.DEBUG):
+                    with pytest.raises(TransportAPIError, match="Network error") as exc:
+                        await fetch_json(f"http://127.0.0.1:{port}/x", self.PARAMS, tries=1)
+                    # tools log with exc_info=True, which prints chained exceptions
+                    logging.getLogger("test").error("failed", exc_info=exc.value)
+        finally:
+            await runner.cleanup()
+
+        assert "app_key=***" in str(exc.value)
+        self.assert_clean(str(exc.value))
+        self.assert_clean(caplog.text)
+
+    @pytest.mark.unit
+    async def test_upstream_body_hides_credentials(self, session, caplog):
+        session(FakeResponse(403, text="key dummy/secret+key (app_id=dummy-id&live=true) rejected"))
+        with pytest.raises(TransportAPIError) as exc:
+            await fetch_json("https://example.test/x", self.PARAMS)
+        assert str(exc.value) == "HTTP 403: key *** (app_id=***&live=true) rejected"
+        self.assert_clean(caplog.text)
+
+    @pytest.mark.unit
+    async def test_connection_timeout_hides_credentials(self, monkeypatch, caplog):
+        class TimeoutSession:
+            def request(self, method, url, **kwargs):
+                raise aiohttp.ServerTimeoutError(f"Connection timeout to host {url}")
+
+        async def get_session():
+            return TimeoutSession()
+
+        monkeypatch.setattr(base, "get_session", get_session)
+        with pytest.raises(TransportAPIError, match="Request timeout") as exc:
+            await fetch_json("https://example.test/x", self.PARAMS, tries=1)
+        logging.getLogger("test").error("failed", exc_info=exc.value)
+        self.assert_clean(caplog.text)
