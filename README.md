@@ -127,6 +127,36 @@ UK_TRANSPORT_APP_ID=your_uk_app_id
 UK_TRANSPORT_API_KEY=your_uk_api_key
 ```
 
+### Select regions
+
+By default the server exposes tools for all available regions. To reduce the
+tool list, set `MCP_REGIONS` to a comma-separated list of region codes in the
+environment (or in the repository-root `.env` file when running from a source checkout):
+
+```plaintext
+MCP_REGIONS=CH,BE
+```
+
+Supported codes: `CH`, `BE`, `NO`, `VBB` (Berlin/Brandenburg), `PT`, `IT`, and `UK`.
+Codes are case-insensitive; spaces around commas are ignored.
+Alternatively, pass `--regions` to the server command. From a source checkout:
+
+```bash
+uv run server.py --regions CH,BE
+```
+
+The command-line option overrides `MCP_REGIONS`. Omitting both preserves the
+default tool list. UK tools still require both UK credentials; `--disable-uk`
+takes precedence even when UK is selected. If no selected region can be loaded,
+the server exits with a configuration error.
+
+With an installed version that supports this option, use the process environment
+or the command-line flag instead of relying on a `.env` file in the current
+directory. For Claude Desktop, add `"--regions", "CH,BE"` to the server's
+`args` list, or set `"MCP_REGIONS": "CH,BE"` in its `env` object. Filtering
+is a startup option for servers you run yourself; it does not change the hosted
+server's tool list.
+
 ### Usage with Claude Desktop
 
 The quickest way is to run the published package with `uvx` (no clone needed).

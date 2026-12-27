@@ -19,6 +19,28 @@ logger = logging.getLogger(__name__)
 
 mcp = FastMCP(SERVER_NAME)
 
+REGION_REGISTRARS = {
+    "CH": register_ch_tools,
+    "BE": register_be_tools,
+    "NO": register_no_tools,
+    "VBB": register_vbb_tools,
+    "PT": register_pt_tools,
+    "IT": register_it_tools,
+    "UK": register_uk_tools,
+}
+
+
+def parse_regions(value: str) -> set[str]:
+    """Parse a comma-separated list of case-insensitive region codes."""
+    regions = {region.strip().upper() for region in value.split(",")}
+    if not regions.issubset(REGION_REGISTRARS):
+        supported = ", ".join(REGION_REGISTRARS)
+        raise argparse.ArgumentTypeError(
+            f"expected a comma-separated list of supported regions: {supported}"
+        )
+    return regions
+
+
 def main():
     parser = argparse.ArgumentParser(description="Run the Public Transport MCP Server")
     parser.add_argument(
@@ -49,6 +71,15 @@ def main():
     # Optional switch to force-disable UK tools
     parser.add_argument("--disable-uk", action="store_true", help="Disable UK tools even if keys are present")
 
+    parser.add_argument(
+        "--regions",
+        type=parse_regions,
+        default=os.getenv("MCP_REGIONS"),
+        metavar="CODE[,CODE...]",
+        help="Only register tools for these regions (default: all available regions). "
+             "Supported: " + ", ".join(REGION_REGISTRARS) + ". Overrides MCP_REGIONS."
+    )
+
     args = parser.parse_args()
 
     level_name = (args.log_level or os.getenv("LOG_LEVEL", "INFO")).upper()
@@ -58,29 +89,27 @@ def main():
         force=True,
     )
 
-    # Register tools (UK only if keys exist and not disabled)
-    ch_tools = register_ch_tools(mcp)
-    be_tools = register_be_tools(mcp)
-    no_tools = register_no_tools(mcp)
-    vbb_tools = register_vbb_tools(mcp)
-    pt_tools = register_pt_tools(mcp)
-    it_tools = register_it_tools(mcp)
+    selected = set(REGION_REGISTRARS) if args.regions is None else args.regions
+    counts = dict.fromkeys(REGION_REGISTRARS, 0)
+    for region, register in REGION_REGISTRARS.items():
+        if region not in selected:
+            continue
+        # The existing UK credential checks and disable switch still apply.
+        if region == "UK":
+            if args.disable_uk:
+                logger.info("UK tools disabled via --disable-uk")
+                continue
+            if not (os.getenv("UK_TRANSPORT_APP_ID") and os.getenv("UK_TRANSPORT_API_KEY")):
+                logger.info("UK tools disabled: missing UK_TRANSPORT_APP_ID or UK_TRANSPORT_API_KEY")
+                continue
+        counts[region] = len(register(mcp))
 
-    uk_app_id = os.getenv("UK_TRANSPORT_APP_ID")
-    uk_api_key = os.getenv("UK_TRANSPORT_API_KEY")
-    if not args.disable_uk and uk_app_id and uk_api_key:
-        uk_tools = register_uk_tools(mcp)
-    else:
-        uk_tools = []
-        if not args.disable_uk:
-            logger.info("UK tools disabled: missing UK_TRANSPORT_APP_ID or UK_TRANSPORT_API_KEY")
-        else:
-            logger.info("UK tools disabled via --disable-uk")
-
-    total = len(ch_tools) + len(uk_tools) + len(be_tools) + len(no_tools) + len(vbb_tools) + len(pt_tools) + len(it_tools)
+    total = sum(counts.values())
+    if not total:
+        parser.error("No tools available for the selected regions. "
+                     "UK requires both credentials and no --disable-uk flag.")
     logger.info(f"{SERVER_NAME} initialized with {total} tools "
-                f"(CH: {len(ch_tools)}, NO: {len(no_tools)}, UK: {len(uk_tools)}, BE: {len(be_tools)}, "
-                f"VBB: {len(vbb_tools)}, PT: {len(pt_tools)}, IT: {len(it_tools)})")
+                f"({', '.join(f'{region}: {count}' for region, count in counts.items())})")
 
     # Start transport
     if args.transport == "stdio":
