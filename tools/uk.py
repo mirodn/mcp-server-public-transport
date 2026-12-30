@@ -72,7 +72,8 @@ def register_uk_tools(mcp):
         annotations=READ_ONLY_TOOL,
         description=(
             "Get the full route and stop-by-stop timetable for a UK train service by its ID "
-            "(e.g., 'Y70941:2022-08-04', combining 'train_uid' and 'date' from uk_live_departures). "
+            "(e.g., 'Y70941:2022-08-04', using the '<train_uid>:<YYYY-MM-DD>' segment from "
+            "each departure's 'service_timetable.id' URL in uk_live_departures). "
             "Uses the TransportAPI service timetables endpoint."
         ),
     )
@@ -82,7 +83,8 @@ def register_uk_tools(mcp):
             Field(
                 description=(
                     "Train service identifier in '<train_uid>:<YYYY-MM-DD>' format "
-                    "(e.g., 'Y70941:2022-08-04', combining 'train_uid' and 'date' from uk_live_departures)."
+                    "(e.g., 'Y70941:2022-08-04'), taken from the '<train_uid>:<YYYY-MM-DD>' part of "
+                    "each departure's 'service_timetable.id' URL in uk_live_departures."
                 ),
                 min_length=1,
             ),
