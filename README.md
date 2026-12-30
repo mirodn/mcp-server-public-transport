@@ -33,6 +33,7 @@ Currently, it integrates APIs from UK, Switzerland, Norway, Belgium, Berlin/Bran
 | --------------------- | --------------------------------------------------------------- | ------ |
 | **United Kingdom** |   |   |
 | Live Departures | `/uk/train/station_timetables/{station_code}.json`        | ✅ |
+| Service Timetable | `/uk/train/service_timetables/{service_id}.json`        | ✅ |
 | **Switzerland** | | |
 | Search Connections | `/connections`                    | ✅     |
 | Station Lookup     | `/locations`                      | ✅     |
@@ -100,8 +101,8 @@ same for every country, instead of the raw upstream payload (typically 80–95% 
 - Disruption messages appear in `remarks`. Empty fields are omitted.
 - Pass `raw: true` to get the unmodified upstream response.
 
-Station searches, nearby lookups, `be_get_vehicle` and `uk_live_departures` still return
-the upstream payload.
+Station searches, nearby lookups, `be_get_vehicle`, `uk_live_departures` and
+`uk_service_timetable` still return the upstream payload.
 
 ## Setup
 
